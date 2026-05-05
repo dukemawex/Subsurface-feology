@@ -1,0 +1,20 @@
+# @package _global_
+experiment:
+  name: tcn
+  task: inzone
+
+model:
+  in_channels: 6
+  out_channels: 2
+  num_channels: [64, 64, 64, 64]
+  kernel_size: 3
+  dropout: 0.2
+  sequence_length: 64
+
+training:
+  epochs: 100
+  batch_size: 256
+  learning_rate: 1e-3
+  weight_decay: 1e-4
+  n_splits: 5
+  patience: 15

@@ -1,0 +1,29 @@
+name: train
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: "Experiment name (baseline | tcn | lookahead)"
+        required: true
+        default: "baseline"
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Pull data via DVC
+        run: dvc pull
+      - name: Train
+        run: make train EXP=${{ github.event.inputs.experiment }}

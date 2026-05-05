@@ -1,0 +1,9 @@
+data/raw/
+*.pyc
+__pycache__/
+.env
+mlruns/
+*.egg-info/
+dist/
+build/
+.dvc/tmp
