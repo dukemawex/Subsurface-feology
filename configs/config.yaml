@@ -1,0 +1,14 @@
+defaults:
+  - experiment: baseline
+  - _self_
+
+data:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  force_csv: data/raw/force2020/train.csv
+  volve_dir: data/raw/volve
+  test_wells: []  # populated per experiment
+
+mlflow:
+  tracking_uri: ${oc.env:MLFLOW_TRACKING_URI,mlruns}
+  experiment_name: geosteering

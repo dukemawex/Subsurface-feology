@@ -1,0 +1,24 @@
+# @package _global_
+experiment:
+  name: lookahead
+  task: lookahead
+
+model:
+  d_model: 128
+  nhead: 8
+  num_encoder_layers: 3
+  num_decoder_layers: 3
+  dim_feedforward: 512
+  dropout: 0.1
+  input_seq_len: 64
+  output_seq_len: 20
+  in_channels: 6
+  conformal_alpha: 0.1
+
+training:
+  epochs: 150
+  batch_size: 128
+  learning_rate: 5e-4
+  weight_decay: 1e-4
+  n_splits: 5
+  patience: 20
