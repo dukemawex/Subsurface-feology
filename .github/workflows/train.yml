@@ -8,6 +8,9 @@ on:
         required: true
         default: "baseline"
 
+permissions:
+  contents: read
+
 jobs:
   train:
     runs-on: ubuntu-latest

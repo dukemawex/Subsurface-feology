@@ -5,6 +5,9 @@ on:
   schedule:
     - cron: "0 2 * * 1"   # weekly Monday 02:00 UTC
 
+permissions:
+  contents: read
+
 jobs:
   eval:
     runs-on: ubuntu-latest
