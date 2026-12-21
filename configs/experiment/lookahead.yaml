@@ -22,3 +22,8 @@ training:
   weight_decay: 1e-4
   n_splits: 5
   patience: 20
+
+features:
+  lag_depths: [1, 2, 3, 5, 10]
+  window_sizes: [5, 10, 20]
+  log_curves: [GR, RHOB, NPHI, DT, RDEP, RSHA]

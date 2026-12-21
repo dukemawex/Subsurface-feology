@@ -55,3 +55,8 @@ def test_cross_channel_features():
     assert "RDEP_RSHA_RATIO" in result.columns
     # No division by zero / NaN from existing data
     assert not result["NPHI_RHOB_RATIO"].isna().any()
+
+
+def test_window_sizes_must_be_positive():
+    with pytest.raises(ValueError, match="positive integers"):
+        add_window_stats(_make_df(5), ["GR"], window_sizes=[0])

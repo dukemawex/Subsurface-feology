@@ -13,8 +13,13 @@ def add_window_stats(
 
     Uses .shift(1) to ensure strictly causal windows (excludes current row).
 
-    Statistics added: mean, std, min, max, median, skew.
+    Statistics added: mean, std, min, max, and median.
     """
+    if any(
+        isinstance(window, bool) or not isinstance(window, int) or window < 1
+        for window in window_sizes
+    ):
+        raise ValueError("window_sizes must contain positive integers")
     df = df.copy()
     for curve in curves:
         if curve not in df.columns:

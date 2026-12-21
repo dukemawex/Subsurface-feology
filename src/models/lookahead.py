@@ -8,6 +8,7 @@ Conformal wrapper (MAPIE): provides calibrated prediction intervals.
 """
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -16,6 +17,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 from sklearn.model_selection import GroupKFold
+from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, TensorDataset
 
 logger = logging.getLogger(__name__)
@@ -136,6 +138,7 @@ class ConformalLookAhead:
         self.cfg = cfg
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.models: list[LookAheadTransformer] = []
+        self.scalers: list[StandardScaler] = []
 
     def _build_model(self, in_channels: int) -> LookAheadTransformer:
         m = self.cfg.model
@@ -166,7 +169,12 @@ class ConformalLookAhead:
             if target_col not in well.columns:
                 continue
             well_id = well["WELL_ID"].iloc[0] if "WELL_ID" in well.columns else "unk"
-            feats = well[feature_cols].fillna(0).values.astype(np.float32)
+            feats = (
+                well[feature_cols]
+                .replace([np.inf, -np.inf], np.nan)
+                .fillna(0)
+                .values.astype(np.float32)
+            )
             targets = (
                 well[target_col]
                 .ffill()
@@ -180,6 +188,8 @@ class ConformalLookAhead:
                 y_list.append(targets[i: i + out_len] - targets[i - 1])
                 g_list.append(well_id)
 
+        if not X_list:
+            raise ValueError("No look-ahead sequences could be built")
         return (
             np.stack(X_list),
             np.stack(y_list),
@@ -197,6 +207,15 @@ class ConformalLookAhead:
 
         X, y, groups = self._make_sequences(wells, feature_cols, target_col)
         in_channels = X.shape[2]
+        if t_cfg.n_splits < 2 or len(np.unique(groups)) < t_cfg.n_splits:
+            raise ValueError("n_splits requires at least that many distinct wells")
+        if not 0 < m_cfg.conformal_alpha < 1:
+            raise ValueError("conformal_alpha must be between 0 and 1")
+        seed = int(getattr(t_cfg, "random_state", 42))
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        self.models = []
+        self.scalers = []
 
         gkf = GroupKFold(n_splits=t_cfg.n_splits)
 
@@ -224,17 +243,29 @@ class ConformalLookAhead:
                 )
                 criterion = nn.HuberLoss()
 
-                X_tr = torch.tensor(X[tr_idx], dtype=torch.float32)
+                scaler = StandardScaler()
+                X_train_scaled = scaler.fit_transform(
+                    X[tr_idx].reshape(-1, in_channels)
+                ).reshape(X[tr_idx].shape)
+                X_val_scaled = scaler.transform(
+                    X[val_idx].reshape(-1, in_channels)
+                ).reshape(X[val_idx].shape)
+                X_tr = torch.tensor(X_train_scaled, dtype=torch.float32)
                 y_tr = torch.tensor(y[tr_idx], dtype=torch.float32)
-                X_val = torch.tensor(X[val_idx], dtype=torch.float32)
+                X_val = torch.tensor(X_val_scaled, dtype=torch.float32)
                 y_val_np = y[val_idx]
 
                 train_ds = TensorDataset(X_tr, y_tr)
+                generator = torch.Generator().manual_seed(seed + fold)
                 train_dl = DataLoader(
-                    train_ds, batch_size=t_cfg.batch_size, shuffle=True
+                    train_ds,
+                    batch_size=t_cfg.batch_size,
+                    shuffle=True,
+                    generator=generator,
                 )
 
                 best_loss = float("inf")
+                best_state = None
                 patience = 0
                 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
                     optimizer, T_max=t_cfg.epochs
@@ -259,12 +290,17 @@ class ConformalLookAhead:
 
                     if val_loss < best_loss:
                         best_loss = val_loss
+                        best_state = copy.deepcopy(model.state_dict())
                         patience = 0
                     else:
                         patience += 1
                         if patience >= t_cfg.patience:
                             logger.info("Early stop fold %d epoch %d", fold, epoch)
                             break
+
+                if best_state is None:
+                    raise RuntimeError("Training completed without a validation checkpoint")
+                model.load_state_dict(best_state)
 
                 # Collect residuals for conformal calibration
                 model.eval()
@@ -274,11 +310,20 @@ class ConformalLookAhead:
                 self._calibration_residuals.append(residuals)
 
                 self.models.append(model)
+                self.scalers.append(scaler)
                 mlflow.log_metric("fold_val_mse", best_loss, step=fold)
 
         # Conformal quantile from residuals
         all_res = np.concatenate([r.flatten() for r in self._calibration_residuals])
-        self._conformal_quantile = float(np.quantile(all_res, 1 - self._alpha))
+        if all_res.size == 0 or not np.isfinite(all_res).all():
+            raise ValueError("Conformal calibration residuals are empty or non-finite")
+        corrected_level = min(
+            1.0,
+            float(np.ceil((all_res.size + 1) * (1 - self._alpha)) / all_res.size),
+        )
+        self._conformal_quantile = float(
+            np.quantile(all_res, corrected_level, method="higher")
+        )
         logger.info(
             "Conformal quantile (alpha=%.2f): %.4f", self._alpha, self._conformal_quantile
         )
@@ -291,12 +336,21 @@ class ConformalLookAhead:
 
         All have shape (N, output_seq_len).
         """
-        X_t = torch.tensor(X, dtype=torch.float32).to(self.device)
+        if not self.models or len(self.models) != len(self.scalers):
+            raise RuntimeError("Model not fitted yet")
+        X = np.asarray(X, dtype=np.float32)
+        if X.ndim != 3:
+            raise ValueError("X must have shape (samples, sequence, features)")
         preds = []
-        for m in self.models:
-            m.eval()
+        for model, scaler in zip(self.models, self.scalers, strict=True):
+            feature_count = X.shape[2]
+            scaled = scaler.transform(X.reshape(-1, feature_count)).reshape(X.shape)
+            X_t = torch.tensor(scaled, dtype=torch.float32).to(self.device)
+            model.eval()
             with torch.no_grad():
-                preds.append(m(X_t).cpu().numpy())
+                preds.append(model(X_t).cpu().numpy())
         point = np.mean(preds, axis=0)
-        q = getattr(self, "_conformal_quantile", 1.0)
+        if not hasattr(self, "_conformal_quantile"):
+            raise RuntimeError("Conformal model is not calibrated")
+        q = self._conformal_quantile
         return point, point - q, point + q

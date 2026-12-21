@@ -1,10 +1,9 @@
 """Tests for src/data/loader.py."""
-import numpy as np
 import pandas as pd
 import pytest
 
 # We test the column standardization logic without actual LAS files.
-from src.data.loader import _standardize_columns, CURVE_ALIASES, REQUIRED_CURVES
+from src.data.loader import REQUIRED_CURVES, _standardize_columns
 
 
 def test_standardize_columns_exact_names():
@@ -65,3 +64,19 @@ def test_load_force2020_groupby(tmp_path):
     well_ids = {w["WELL_ID"].iloc[0] for w in wells}
     assert "WELL_A" in well_ids
     assert "WELL_B" in well_ids
+
+
+def test_load_force2020_duplicate_aliases_do_not_create_duplicate_columns(tmp_path):
+    csv_file = tmp_path / "train.csv"
+    csv_file.write_text(
+        "WELL;DEPTH;GR;CGR;RHOB;NPHI;DT;RDEP;RSHA\n"
+        "WELL_A;1000;50;999;2.3;0.2;80;10;5\n"
+    )
+    from src.data.loader import load_force2020
+
+    wells = load_force2020(csv_file)
+    assert len(wells) == 1
+    assert wells[0].columns.is_unique
+    assert wells[0]["GR"].iloc[0] == pytest.approx(50.0)
+    assert "CGR" not in wells[0].columns
+    assert wells[0]["WELL_ID"].iloc[0] == "WELL_A"

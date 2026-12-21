@@ -3,6 +3,8 @@ data/raw/
 __pycache__/
 .env
 mlruns/
+models/
+reports/
 *.egg-info/
 dist/
 build/

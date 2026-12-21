@@ -14,33 +14,41 @@ LOG_CURVES = ["GR", "RHOB", "NPHI", "DT", "RDEP", "RSHA"]
 
 
 def align_depth(df: pd.DataFrame, step: float = 0.1524) -> pd.DataFrame:
-    """Re-index DataFrame to a regular depth grid via linear interpolation.
+    """Resample one well onto a regular grid using past observations only.
 
-    Parameters
-    ----------
-    df:
-        Well DataFrame with DEPTH column.
-    step:
-        Depth sampling interval in meters (0.1524 m ≈ 0.5 ft).
+    Off-grid measurements are retained in a temporary union index. Missing
+    values are forward-filled, never linearly interpolated from future depths.
     """
+    if not np.isfinite(step) or step <= 0:
+        raise ValueError("step must be finite and positive")
+    if "DEPTH" not in df.columns:
+        raise ValueError("DEPTH column is required")
     if df.empty:
-        return df
-    d_min = df["DEPTH"].min()
-    d_max = df["DEPTH"].max()
+        return df.copy()
+    if "WELL_ID" in df.columns and df["WELL_ID"].nunique(dropna=False) > 1:
+        raise ValueError("align_depth accepts exactly one well at a time")
+
+    ordered = df.sort_values("DEPTH").copy()
+    depths = pd.to_numeric(ordered["DEPTH"], errors="raise").to_numpy(dtype=float)
+    if not np.isfinite(depths).all():
+        raise ValueError("DEPTH contains NaN or infinite values")
+    if len(np.unique(depths)) != len(depths):
+        raise ValueError("DEPTH values must be unique within a well")
+    ordered["DEPTH"] = depths
+
+    d_min, d_max = float(depths.min()), float(depths.max())
     new_depth = np.arange(d_min, d_max + step / 2, step)
-    df_interp = df.set_index("DEPTH").reindex(new_depth)
-    df_interp.index.name = "DEPTH"
-    # Interpolate numeric columns only
-    num_cols = df_interp.select_dtypes(include=[np.number]).columns
-    df_interp[num_cols] = df_interp[num_cols].interpolate(method="index", limit=3)
-    # Forward fill categorical/string columns
-    cat_cols = df_interp.select_dtypes(exclude=[np.number]).columns
-    df_interp[cat_cols] = df_interp[cat_cols].ffill()
-    df_interp = df_interp.reset_index()
-    # Restore WELL_ID
-    if "WELL_ID" not in df_interp.columns and "WELL_ID" in df.columns:
-        df_interp.insert(0, "WELL_ID", df["WELL_ID"].iloc[0])
-    return df_interp
+    indexed = ordered.set_index("DEPTH")
+    union_index = indexed.index.union(new_depth)
+    aligned = indexed.reindex(union_index).sort_index()
+
+    numeric_cols = aligned.select_dtypes(include=[np.number]).columns
+    aligned[numeric_cols] = aligned[numeric_cols].ffill(limit=3)
+    categorical_cols = aligned.select_dtypes(exclude=[np.number]).columns
+    aligned[categorical_cols] = aligned[categorical_cols].ffill()
+    aligned = aligned.reindex(new_depth)
+    aligned.index.name = "DEPTH"
+    return aligned.reset_index()
 
 
 def add_lag_features(
@@ -48,32 +56,37 @@ def add_lag_features(
     curves: list[str],
     lags: list[int],
 ) -> pd.DataFrame:
-    """Add causal lag features (past depth samples only).
-
-    Positive lag = n samples shallower (past).
-    """
+    """Add causal lag features (past depth samples only)."""
+    if any(isinstance(lag, bool) or not isinstance(lag, int) or lag < 1 for lag in lags):
+        raise ValueError("lags must contain positive integers")
     df = df.copy()
     for curve in curves:
         if curve not in df.columns:
             continue
         for lag in lags:
-            col_name = f"{curve}_lag{lag}"
-            df[col_name] = df[curve].shift(lag)
+            df[f"{curve}_lag{lag}"] = df[curve].shift(lag)
     return df
 
 
-def fit_scaler(
-    wells: list[pd.DataFrame],
-    curves: list[str],
-) -> StandardScaler:
-    """Fit a StandardScaler on all training wells."""
-    data = pd.concat(
-        [w[[c for c in curves if c in w.columns]] for w in wells],
-        ignore_index=True,
-    )
-    scaler = StandardScaler()
-    scaler.fit(data.dropna())
-    return scaler
+def fit_scaler(wells: list[pd.DataFrame], curves: list[str]) -> StandardScaler:
+    """Fit a scaler on explicitly supplied training wells only."""
+    if not wells:
+        raise ValueError("At least one training well is required")
+    if not curves:
+        raise ValueError("At least one curve is required")
+    frames = []
+    for well in wells:
+        missing = [curve for curve in curves if curve not in well.columns]
+        if missing:
+            raise ValueError(f"Training well is missing curves: {missing}")
+        frames.append(well[curves])
+    data = pd.concat(frames, ignore_index=True).dropna()
+    if data.empty:
+        raise ValueError("No finite training rows are available for scaling")
+    values = data.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Scaling data contains infinite values")
+    return StandardScaler().fit(data)
 
 
 def apply_scaler(
@@ -81,10 +94,14 @@ def apply_scaler(
     scaler: StandardScaler,
     curves: list[str],
 ) -> pd.DataFrame:
-    """Apply a fitted scaler to the given curves in df."""
+    """Apply a fitted scaler without converting missing measurements to zero."""
     df = df.copy()
-    cols_present = [c for c in curves if c in df.columns]
-    df[cols_present] = scaler.transform(df[cols_present].fillna(0))
+    missing = [curve for curve in curves if curve not in df.columns]
+    if missing:
+        raise ValueError(f"Dataframe is missing curves: {missing}")
+    if scaler.n_features_in_ != len(curves):
+        raise ValueError("Scaler was fitted with a different curve set")
+    df[curves] = scaler.transform(df[curves])
     return df
 
 
@@ -95,18 +112,12 @@ def preprocess_well(
     lag_depths: list[int],
     align: bool = True,
 ) -> pd.DataFrame:
-    """Full preprocessing pipeline for a single well.
-
-    1. Depth alignment
-    2. Scale log curves
-    3. Add causal lag features
-    """
+    """Apply causal alignment, optional scaling, and causal lag features."""
     if align:
         df = align_depth(df)
     if scaler is not None:
         df = apply_scaler(df, scaler, curves)
-    df = add_lag_features(df, curves, lag_depths)
-    return df
+    return add_lag_features(df, curves, lag_depths)
 
 
 def preprocess_dataset(
@@ -115,25 +126,11 @@ def preprocess_dataset(
     lag_depths: list[int],
     scaler: Optional[StandardScaler] = None,
     fit_scaler_flag: bool = True,
-) -> tuple[list[pd.DataFrame], StandardScaler]:
-    """Preprocess a list of well DataFrames.
+) -> tuple[list[pd.DataFrame], Optional[StandardScaler]]:
+    """Preprocess wells, fitting only on the caller's explicit training set.
 
-    Parameters
-    ----------
-    wells:
-        Raw well DataFrames.
-    curves:
-        Log curve names to scale.
-    lag_depths:
-        Lag depths for causal feature engineering.
-    scaler:
-        Pre-fitted scaler. If None and fit_scaler_flag=True, fit from wells.
-    fit_scaler_flag:
-        Whether to fit a new scaler on these wells.
-
-    Returns
-    -------
-    (processed_wells, scaler)
+    Cross-validation callers should pass ``fit_scaler_flag=False`` and fit a
+    fresh scaler inside each training fold in the model implementation.
     """
     if scaler is None and fit_scaler_flag:
         scaler = fit_scaler(wells, curves)
@@ -141,9 +138,10 @@ def preprocess_dataset(
     processed = []
     for df in wells:
         try:
-            p = preprocess_well(df, scaler, curves, lag_depths)
-            processed.append(p)
+            processed.append(preprocess_well(df, scaler, curves, lag_depths))
         except Exception as exc:
             well_id = df["WELL_ID"].iloc[0] if "WELL_ID" in df.columns else "unknown"
             logger.warning("Preprocessing failed for well %s: %s", well_id, exc)
+    if wells and not processed:
+        raise ValueError("Preprocessing failed for every well")
     return processed, scaler

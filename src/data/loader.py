@@ -115,24 +115,20 @@ def load_force2020(csv_path: str | Path) -> list[pd.DataFrame]:
     df = pd.read_csv(csv_path, sep=";")
     df.columns = [c.strip().upper() for c in df.columns]
 
-    # Rename FORCE-specific columns to canonical names
-    rename_map: dict[str, str] = {}
-    for canonical, aliases in CURVE_ALIASES.items():
-        for alias in aliases:
-            if alias in df.columns and canonical not in df.columns:
-                rename_map[alias] = canonical
-    df = df.rename(columns=rename_map)
-
-    # Ensure WELL_ID column
+    # Ensure WELL_ID column before selecting one canonical column per curve.
     if "WELL" in df.columns and "WELL_ID" not in df.columns:
         df = df.rename(columns={"WELL": "WELL_ID"})
+    alias_columns = {
+        alias for aliases in CURVE_ALIASES.values() for alias in aliases
+    }
+    metadata_columns = [column for column in df.columns if column not in alias_columns]
+    df = pd.concat(
+        [df[metadata_columns], _standardize_columns(df)],
+        axis=1,
+    )
 
     # Replace nulls
     df = df.replace([-9999.25, -999.25, -9999, -999], np.nan)
-
-    # Ensure DEPTH column
-    if "DEPTH" not in df.columns and "DEPT" in df.columns:
-        df = df.rename(columns={"DEPT": "DEPTH"})
 
     wells = []
     for well_id, grp in df.groupby("WELL_ID"):

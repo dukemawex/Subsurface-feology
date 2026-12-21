@@ -10,71 +10,59 @@ from typing import Any, Optional
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Geosteering ML API",
     description="Real-time subsurface lithology and in-zone prediction.",
-    version="0.1.0",
+    version="0.2.0",
 )
-
-# ---------------------------------------------------------------------------
-# Global model registry (loaded at startup)
-# ---------------------------------------------------------------------------
 
 _models: dict[str, Any] = {}
 
 
 @app.on_event("startup")
 async def _load_models() -> None:
-    """Load serialized models from MODEL_DIR environment variable."""
+    """Load trusted pickled models from ``MODEL_DIR``."""
     model_dir = Path(os.environ.get("MODEL_DIR", "models"))
     if not model_dir.exists():
-        logger.warning("MODEL_DIR %s does not exist; no models loaded.", model_dir)
+        logger.warning("MODEL_DIR %s does not exist; no models loaded", model_dir)
         return
     for model_path in model_dir.glob("*.pkl"):
         try:
-            with open(model_path, "rb") as f:
-                model = pickle.load(f)
-            name = model_path.stem
-            _models[name] = model
-            logger.info("Loaded model: %s", name)
+            # Pickle is used only for trusted artifacts from the authenticated model store.
+            with model_path.open("rb") as handle:
+                model = pickle.load(handle)
+            _models[model_path.stem] = model
+            logger.info("Loaded model: %s", model_path.stem)
         except Exception as exc:
             logger.error("Failed to load model %s: %s", model_path, exc)
-
-
-# ---------------------------------------------------------------------------
-# Request / Response schemas
-# ---------------------------------------------------------------------------
 
 
 class LogSample(BaseModel):
     """Single depth sample of well log measurements."""
 
-    depth: float = Field(..., description="Measured depth (m)")
-    GR: Optional[float] = Field(None, description="Gamma Ray (API)")
-    RHOB: Optional[float] = Field(None, description="Bulk density (g/cc)")
-    NPHI: Optional[float] = Field(None, description="Neutron porosity (v/v)")
-    DT: Optional[float] = Field(None, description="Sonic transit time (us/ft)")
-    RDEP: Optional[float] = Field(None, description="Deep resistivity (ohm.m)")
-    RSHA: Optional[float] = Field(None, description="Shallow resistivity (ohm.m)")
+    model_config = ConfigDict(extra="forbid")
+
+    depth: float = Field(..., allow_inf_nan=False, description="Measured depth (m)")
+    GR: Optional[float] = Field(None, allow_inf_nan=False)
+    RHOB: Optional[float] = Field(None, allow_inf_nan=False)
+    NPHI: Optional[float] = Field(None, allow_inf_nan=False)
+    DT: Optional[float] = Field(None, allow_inf_nan=False)
+    RDEP: Optional[float] = Field(None, allow_inf_nan=False)
+    RSHA: Optional[float] = Field(None, allow_inf_nan=False)
 
 
 class PredictRequest(BaseModel):
-    """Inference request containing a sequence of log samples."""
+    """Inference request containing depth-sorted samples for one well."""
 
-    well_id: str = Field(..., description="Well identifier")
-    samples: list[LogSample] = Field(
-        ..., min_length=1, description="Log samples sorted by depth"
-    )
-    model_name: str = Field(default="baseline", description="Which model to use")
+    model_config = ConfigDict(extra="forbid")
 
-
-class ClassProbability(BaseModel):
-    label: str
-    probability: float
+    well_id: str = Field(..., min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
+    samples: list[LogSample] = Field(..., min_length=1, max_length=4096)
+    model_name: str = Field(default="baseline", min_length=1, max_length=128)
 
 
 class PredictResponse(BaseModel):
@@ -82,66 +70,88 @@ class PredictResponse(BaseModel):
     predictions: list[dict]
 
 
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-
-
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "models_loaded": list(_models.keys())}
+    return {"status": "ok", "models_loaded": list(_models)}
 
 
 @app.post("/predict", response_model=PredictResponse)
 async def predict(request: PredictRequest) -> PredictResponse:
-    """Run real-time prediction on a sequence of log samples."""
+    """Build the training feature pipeline and run a compatible fitted model."""
     model = _models.get(request.model_name)
     if model is None:
         raise HTTPException(
             status_code=404,
-            detail=f"Model '{request.model_name}' not found. "
-            f"Available: {list(_models.keys())}",
+            detail=f"Model '{request.model_name}' not found. Available: {list(_models)}",
         )
+    if not hasattr(model, "feature_names") or not hasattr(model, "cfg"):
+        raise HTTPException(
+            status_code=400,
+            detail="This model does not support raw-sample inference",
+        )
+
+    depths = [sample.depth for sample in request.samples]
+    if any(later <= earlier for earlier, later in zip(depths, depths[1:], strict=False)):
+        raise HTTPException(status_code=422, detail="Sample depths must be strictly increasing")
 
     import pandas as pd
 
-    rows = [s.model_dump() for s in request.samples]
-    df = pd.DataFrame(rows).rename(columns={"depth": "DEPTH"})
-    df = df.fillna(0.0)
+    from src.data.preprocessor import preprocess_well
+    from src.features.cross_channel import build_feature_matrix
 
-    # Drop non-feature columns
-    feature_cols = [c for c in df.columns if c not in ("DEPTH",)]
-    X = df[feature_cols]
+    rows = [sample.model_dump() for sample in request.samples]
+    df = pd.DataFrame(rows).rename(columns={"depth": "DEPTH"})
+    df.insert(0, "WELL_ID", request.well_id)
+    curves = list(model.cfg.features.log_curves)
+    lag_depths = list(model.cfg.features.lag_depths)
+    window_sizes = list(model.cfg.features.window_sizes)
+    # Requests are already depth-ordered streams; do not interpolate future
+    # measurements or silently move samples onto a different depth grid.
+    processed = preprocess_well(df, None, curves, lag_depths, align=False)
+    featured = build_feature_matrix(
+        processed,
+        curves=curves,
+        window_sizes=window_sizes,
+        lag_depths=lag_depths,
+    )
+    missing = [name for name in model.feature_names if name not in featured.columns]
+    if missing:
+        logger.error("Model feature pipeline mismatch: %s", missing)
+        raise HTTPException(status_code=500, detail="Model feature pipeline is incompatible")
+    X = featured[model.feature_names].replace([np.inf, -np.inf], np.nan).fillna(0)
 
     try:
-        proba = model.predict_proba(X)
+        proba = np.asarray(model.predict_proba(X))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Inference error: {exc}") from exc
+        logger.exception("Inference failed")
+        raise HTTPException(status_code=500, detail="Inference failed") from exc
+    if proba.ndim != 2 or proba.shape[0] != len(request.samples):
+        raise HTTPException(status_code=500, detail="Model returned an invalid probability shape")
+    classes = (
+        list(model.label_encoder.classes_)
+        if hasattr(model, "label_encoder")
+        else [str(index) for index in range(proba.shape[1])]
+    )
+    if proba.shape[1] != len(classes):
+        raise HTTPException(status_code=500, detail="Model returned an invalid probability shape")
 
     predictions = []
-    for i, sample in enumerate(request.samples):
-        row_proba = proba[i]
-        classes = (
-            list(model.label_encoder.classes_)
-            if hasattr(model, "label_encoder")
-            else [str(j) for j in range(len(row_proba))]
-        )
+    for index, sample in enumerate(request.samples):
+        row_proba = proba[index]
         predictions.append({
             "depth": sample.depth,
             "predicted_label": classes[int(row_proba.argmax())],
             "probabilities": [
-                {"label": cls, "probability": float(p)}
-                for cls, p in zip(classes, row_proba)
+                {"label": class_name, "probability": float(probability)}
+                for class_name, probability in zip(classes, row_proba, strict=True)
             ],
         })
-
     return PredictResponse(well_id=request.well_id, predictions=predictions)
 
 
 @app.get("/models")
 async def list_models() -> dict:
-    """List available models."""
-    return {"models": list(_models.keys())}
+    return {"models": list(_models)}
 
 
 if __name__ == "__main__":

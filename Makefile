@@ -1,23 +1,23 @@
-.PHONY: train eval report lint format
+.PHONY: train eval report lint format test
 
 train:
+	@test -n "$(EXP)" || { echo "Set EXP=baseline|tcn|lookahead"; exit 2; }
 	python -m src.train experiment=$(EXP)
 
 eval:
-	python -m src.eval.backtesting
+	@test -n "$(MODEL)" -a -n "$(DATA)" -a -n "$(FEATURE_COLS)" -a -n "$(LABEL_COL)" || { \
+		echo "Set MODEL, DATA, FEATURE_COLS, and LABEL_COL to trusted evaluation artifacts"; exit 2; }
+	python -m src.eval.backtesting --model "$(MODEL)" --data "$(DATA)" \
+		--feature-cols "$(FEATURE_COLS)" --label-col "$(LABEL_COL)"
 
 report:
-	python -c "import reports; reports.generate()" 2>/dev/null || \
-	python -c "
-import os, datetime
-os.makedirs('reports', exist_ok=True)
-with open('reports/eval_report.html', 'w') as f:
-    f.write('<html><body><h1>Eval Report</h1><p>Generated: ' + str(datetime.datetime.utcnow()) + '</p></body></html>')
-print('Report written to reports/eval_report.html')
-"
+	python -m src.eval.report --input reports/metrics.json --output reports/eval_report.html
 
 lint:
 	ruff check src/ tests/ && black --check src/ tests/
 
 format:
 	ruff check --fix src/ tests/ && black src/ tests/
+
+test:
+	pytest tests/
