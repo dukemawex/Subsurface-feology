@@ -6,8 +6,8 @@ import pytest
 from src.data.preprocessor import (
     add_lag_features,
     align_depth,
-    fit_scaler,
     apply_scaler,
+    fit_scaler,
 )
 
 

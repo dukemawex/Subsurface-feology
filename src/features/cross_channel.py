@@ -46,8 +46,8 @@ def build_feature_matrix(
 
     Applies window stats, spatial, and cross-channel features.
     """
-    from src.features.window_stats import add_window_stats
     from src.features.spatial import add_spatial_features
+    from src.features.window_stats import add_window_stats
 
     df = add_window_stats(df, curves, window_sizes)
     df = add_spatial_features(df)

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from sklearn.preprocessing import LabelEncoder
 
-import src.eval.backtesting as backtesting
+from src.eval import backtesting
 from src.eval.metrics import aggregate_well_metrics
 
 

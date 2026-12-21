@@ -3,9 +3,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.features.window_stats import add_window_stats
-from src.features.spatial import add_spatial_features
 from src.features.cross_channel import add_cross_channel_features
+from src.features.spatial import add_spatial_features
+from src.features.window_stats import add_window_stats
 
 
 def _make_df(n=50):
