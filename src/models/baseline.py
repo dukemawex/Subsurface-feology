@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import lightgbm as lgb
 import mlflow
@@ -60,7 +60,7 @@ class LightGBMBaseline:
         X: pd.DataFrame,
         y: pd.Series,
         groups: pd.Series,
-        run_name: Optional[str] = None,
+        run_name: str | None = None,
     ) -> "LightGBMBaseline":
         """Train with well-grouped folds and scalers fitted on training rows only."""
         from src.eval.metrics import aggregate_well_metrics

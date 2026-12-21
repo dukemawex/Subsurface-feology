@@ -1,14 +1,9 @@
 """Depth alignment, normalization, and causal lag feature engineering."""
 from __future__ import annotations
 
-import logging
-from typing import Optional
-
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
-
-logger = logging.getLogger(__name__)
 
 LOG_CURVES = ["GR", "RHOB", "NPHI", "DT", "RDEP", "RSHA"]
 
@@ -107,7 +102,7 @@ def apply_scaler(
 
 def preprocess_well(
     df: pd.DataFrame,
-    scaler: Optional[StandardScaler],
+    scaler: StandardScaler | None,
     curves: list[str],
     lag_depths: list[int],
     align: bool = True,
@@ -124,9 +119,9 @@ def preprocess_dataset(
     wells: list[pd.DataFrame],
     curves: list[str],
     lag_depths: list[int],
-    scaler: Optional[StandardScaler] = None,
+    scaler: StandardScaler | None = None,
     fit_scaler_flag: bool = True,
-) -> tuple[list[pd.DataFrame], Optional[StandardScaler]]:
+) -> tuple[list[pd.DataFrame], StandardScaler | None]:
     """Preprocess wells, fitting only on the caller's explicit training set.
 
     Cross-validation callers should pass ``fit_scaler_flag=False`` and fit a
@@ -135,13 +130,5 @@ def preprocess_dataset(
     if scaler is None and fit_scaler_flag:
         scaler = fit_scaler(wells, curves)
 
-    processed = []
-    for df in wells:
-        try:
-            processed.append(preprocess_well(df, scaler, curves, lag_depths))
-        except Exception as exc:
-            well_id = df["WELL_ID"].iloc[0] if "WELL_ID" in df.columns else "unknown"
-            logger.warning("Preprocessing failed for well %s: %s", well_id, exc)
-    if wells and not processed:
-        raise ValueError("Preprocessing failed for every well")
+    processed = [preprocess_well(df, scaler, curves, lag_depths) for df in wells]
     return processed, scaler

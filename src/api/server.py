@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 import os
 import pickle
+from itertools import pairwise
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import uvicorn
@@ -31,14 +32,11 @@ async def _load_models() -> None:
         logger.warning("MODEL_DIR %s does not exist; no models loaded", model_dir)
         return
     for model_path in model_dir.glob("*.pkl"):
-        try:
-            # Pickle is used only for trusted artifacts from the authenticated model store.
-            with model_path.open("rb") as handle:
-                model = pickle.load(handle)
-            _models[model_path.stem] = model
-            logger.info("Loaded model: %s", model_path.stem)
-        except Exception as exc:
-            logger.error("Failed to load model %s: %s", model_path, exc)
+        # Pickle is used only for trusted artifacts from the authenticated model store.
+        with model_path.open("rb") as handle:
+            model = pickle.load(handle)
+        _models[model_path.stem] = model
+        logger.info("Loaded model: %s", model_path.stem)
 
 
 class LogSample(BaseModel):
@@ -47,12 +45,12 @@ class LogSample(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     depth: float = Field(..., allow_inf_nan=False, description="Measured depth (m)")
-    GR: Optional[float] = Field(None, allow_inf_nan=False)
-    RHOB: Optional[float] = Field(None, allow_inf_nan=False)
-    NPHI: Optional[float] = Field(None, allow_inf_nan=False)
-    DT: Optional[float] = Field(None, allow_inf_nan=False)
-    RDEP: Optional[float] = Field(None, allow_inf_nan=False)
-    RSHA: Optional[float] = Field(None, allow_inf_nan=False)
+    GR: float | None = Field(None, allow_inf_nan=False)
+    RHOB: float | None = Field(None, allow_inf_nan=False)
+    NPHI: float | None = Field(None, allow_inf_nan=False)
+    DT: float | None = Field(None, allow_inf_nan=False)
+    RDEP: float | None = Field(None, allow_inf_nan=False)
+    RSHA: float | None = Field(None, allow_inf_nan=False)
 
 
 class PredictRequest(BaseModel):
@@ -91,8 +89,10 @@ async def predict(request: PredictRequest) -> PredictResponse:
         )
 
     depths = [sample.depth for sample in request.samples]
-    if any(later <= earlier for earlier, later in zip(depths, depths[1:], strict=False)):
-        raise HTTPException(status_code=422, detail="Sample depths must be strictly increasing")
+    if any(later <= earlier for earlier, later in pairwise(depths)):
+        raise HTTPException(
+            status_code=422, detail="Sample depths must be strictly increasing"
+        )
 
     import pandas as pd
 
@@ -120,11 +120,7 @@ async def predict(request: PredictRequest) -> PredictResponse:
         raise HTTPException(status_code=500, detail="Model feature pipeline is incompatible")
     X = featured[model.feature_names].replace([np.inf, -np.inf], np.nan).fillna(0)
 
-    try:
-        proba = np.asarray(model.predict_proba(X))
-    except Exception as exc:
-        logger.exception("Inference failed")
-        raise HTTPException(status_code=500, detail="Inference failed") from exc
+    proba = np.asarray(model.predict_proba(X))
     if proba.ndim != 2 or proba.shape[0] != len(request.samples):
         raise HTTPException(status_code=500, detail="Model returned an invalid probability shape")
     classes = (
@@ -155,6 +151,6 @@ async def list_models() -> dict:
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
+    port = int(os.environ.get("PORT", "8000"))
     host = os.environ.get("HOST", "0.0.0.0")
     uvicorn.run("src.api.server:app", host=host, port=port, reload=False)
