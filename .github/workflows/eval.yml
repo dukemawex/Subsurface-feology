@@ -2,8 +2,23 @@ name: eval
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 2 * * 1"   # weekly Monday 02:00 UTC
+    inputs:
+      model:
+        description: 'Trusted pickled fitted model path after dvc pull'
+        required: true
+        type: string
+      data:
+        description: 'Trusted pickled list of preprocessed test-well DataFrames'
+        required: true
+        type: string
+      feature_cols:
+        description: 'Comma-separated model feature columns'
+        required: true
+        type: string
+      label_col:
+        description: 'Ground-truth label column'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,14 +35,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
       - name: Install dependencies
         run: pip install -e ".[dev]"
       - name: Pull data via DVC
         run: dvc pull
-      - name: Evaluate
-        run: make eval
-      - name: Generate report
+      - name: Evaluate trusted artifacts
+        run: >-
+          make eval MODEL="${{ inputs.model }}" DATA="${{ inputs.data }}"
+          FEATURE_COLS="${{ inputs.feature_cols }}" LABEL_COL="${{ inputs.label_col }}"
+      - name: Generate report from measured metrics
         run: make report
       - name: Upload report
         uses: actions/upload-artifact@v4

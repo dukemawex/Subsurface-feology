@@ -8,6 +8,7 @@ extends only into the past.
 """
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -18,6 +19,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from sklearn.model_selection import GroupKFold
+from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, TensorDataset
 
 logger = logging.getLogger(__name__)
@@ -155,6 +157,8 @@ class TCNTrainer:
         self.cfg = cfg
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model: TCN | None = None
+        self.models: list[TCN] = []
+        self.scalers: list[StandardScaler] = []
         self.label_encoder = None
 
     def _build_sequences(
@@ -169,9 +173,14 @@ class TCNTrainer:
 
         X_list, y_list, g_list = [], [], []
 
-        all_labels = np.concatenate(
-            [w[label_col].dropna().values for w in wells if label_col in w.columns]
-        )
+        if seq_len < 1:
+            raise ValueError("seq_len must be positive")
+        labeled = [w[label_col].dropna().values for w in wells if label_col in w.columns]
+        if not labeled:
+            raise ValueError(f"No wells contain label column {label_col}")
+        all_labels = np.concatenate(labeled)
+        if all_labels.size == 0:
+            raise ValueError("No non-null labels are available")
         le = LabelEncoder().fit(all_labels)
         self.label_encoder = le
 
@@ -179,7 +188,12 @@ class TCNTrainer:
             if label_col not in well.columns:
                 continue
             well_id = well["WELL_ID"].iloc[0] if "WELL_ID" in well.columns else "unk"
-            feats = well[feature_cols].fillna(0).values.astype(np.float32)
+            feats = (
+                well[feature_cols]
+                .replace([np.inf, -np.inf], np.nan)
+                .fillna(0)
+                .values.astype(np.float32)
+            )
             labels = well[label_col].values
             valid = ~pd.isnull(labels)
             feats = feats[valid]
@@ -190,6 +204,8 @@ class TCNTrainer:
                 y_list.append(labels[i - seq_len: i])
                 g_list.append(well_id)
 
+        if not X_list:
+            raise ValueError("No sequences could be built; check sequence_length and labels")
         X = np.stack(X_list)  # (N, seq_len, features)
         y = np.stack(y_list)  # (N, seq_len)
         g = np.array(g_list)  # (N,)
@@ -207,6 +223,13 @@ class TCNTrainer:
 
         X, y, groups = self._build_sequences(wells, feature_cols, label_col, seq_len)
         n_classes = len(self.label_encoder.classes_)
+        if t_cfg.n_splits < 2 or len(np.unique(groups)) < t_cfg.n_splits:
+            raise ValueError("n_splits requires at least that many distinct wells")
+        seed = int(getattr(t_cfg, "random_state", 42))
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        self.models = []
+        self.scalers = []
 
         gkf = GroupKFold(n_splits=t_cfg.n_splits)
         best_models: list[TCN] = []
@@ -237,17 +260,30 @@ class TCNTrainer:
                 )
                 criterion = nn.CrossEntropyLoss()
 
-                X_tr = torch.tensor(X[tr_idx], dtype=torch.float32)
+                scaler = StandardScaler()
+                feature_count = X.shape[2]
+                X_train_scaled = scaler.fit_transform(
+                    X[tr_idx].reshape(-1, feature_count)
+                ).reshape(X[tr_idx].shape)
+                X_val_scaled = scaler.transform(
+                    X[val_idx].reshape(-1, feature_count)
+                ).reshape(X[val_idx].shape)
+                X_tr = torch.tensor(X_train_scaled, dtype=torch.float32)
                 y_tr = torch.tensor(y[tr_idx], dtype=torch.long)
-                X_val = torch.tensor(X[val_idx], dtype=torch.float32)
+                X_val = torch.tensor(X_val_scaled, dtype=torch.float32)
                 y_val = torch.tensor(y[val_idx], dtype=torch.long)
 
                 train_ds = TensorDataset(X_tr, y_tr)
+                generator = torch.Generator().manual_seed(seed + fold)
                 train_dl = DataLoader(
-                    train_ds, batch_size=t_cfg.batch_size, shuffle=True
+                    train_ds,
+                    batch_size=t_cfg.batch_size,
+                    shuffle=True,
+                    generator=generator,
                 )
 
                 best_val_loss = float("inf")
+                best_state = None
                 patience_counter = 0
 
                 for epoch in range(t_cfg.epochs):
@@ -275,6 +311,7 @@ class TCNTrainer:
 
                     if val_loss < best_val_loss:
                         best_val_loss = val_loss
+                        best_state = copy.deepcopy(model.state_dict())
                         patience_counter = 0
                     else:
                         patience_counter += 1
@@ -284,19 +321,30 @@ class TCNTrainer:
                             )
                             break
 
+                if best_state is None:
+                    raise RuntimeError("Training completed without a validation checkpoint")
+                model.load_state_dict(best_state)
                 mlflow.log_metric("fold_val_loss", best_val_loss, step=fold)
                 best_models.append(model)
+                self.scalers.append(scaler)
 
         self.models = best_models
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Ensemble predict_proba over all fold models."""
-        X_t = torch.tensor(X, dtype=torch.float32).to(self.device)
+        """Ensemble probabilities with the scaler fitted for each fold."""
+        if not self.models or len(self.models) != len(self.scalers):
+            raise RuntimeError("Model not fitted yet")
+        X = np.asarray(X, dtype=np.float32)
+        if X.ndim != 3:
+            raise ValueError("X must have shape (samples, sequence, features)")
         probas = []
-        for m in self.models:
-            m.eval()
+        for model, scaler in zip(self.models, self.scalers, strict=True):
+            feature_count = X.shape[2]
+            scaled = scaler.transform(X.reshape(-1, feature_count)).reshape(X.shape)
+            X_t = torch.tensor(scaled, dtype=torch.float32).to(self.device)
+            model.eval()
             with torch.no_grad():
-                logits = m(X_t)
+                logits = model(X_t)
                 probas.append(torch.softmax(logits, dim=-1).cpu().numpy())
         return np.mean(probas, axis=0)
