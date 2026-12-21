@@ -1,4 +1,5 @@
 """Validated evaluation metrics for geosteering classification and intervals."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -58,9 +59,7 @@ def lag_adjusted_f1(
         low = max(0, transition - boundary_window)
         high = min(len(true), transition + boundary_window + 1)
         weights[low:high] = boundary_weight
-    return float(
-        f1_score(true, pred, average=average, sample_weight=weights, zero_division=0)
-    )
+    return float(f1_score(true, pred, average=average, sample_weight=weights, zero_division=0))
 
 
 def aggregate_well_metrics(
@@ -98,12 +97,7 @@ def picp(
     true = np.asarray(y_true, dtype=float)
     lower = np.asarray(y_lower, dtype=float)
     upper = np.asarray(y_upper, dtype=float)
-    if (
-        true.ndim != 1
-        or true.shape != lower.shape
-        or true.shape != upper.shape
-        or true.size == 0
-    ):
+    if true.ndim != 1 or true.shape != lower.shape or true.shape != upper.shape or true.size == 0:
         raise ValueError("Interval arrays must be non-empty 1-D arrays of equal shape")
     if not all(np.isfinite(array).all() for array in (true, lower, upper)):
         raise ValueError("Interval arrays must contain only finite values")

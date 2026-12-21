@@ -1,4 +1,5 @@
 """Tests for evidence-based report generation."""
+
 import json
 
 import pytest

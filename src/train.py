@@ -1,4 +1,5 @@
 """Training entry point — invoked by `make train EXP=<experiment>`."""
+
 from __future__ import annotations
 
 import json
@@ -22,8 +23,12 @@ logger = logging.getLogger(__name__)
 def _get_feature_cols(df: pd.DataFrame) -> list[str]:
     """Return all feature columns (base + engineered) excluding metadata."""
     exclude = {
-        "WELL_ID", "DEPTH", "LITHOLOGY", "FORCE_2020_LITHOFACIES_LITHOLOGY",
-        "IN_ZONE", "FORMATION_TOP",
+        "WELL_ID",
+        "DEPTH",
+        "LITHOLOGY",
+        "FORCE_2020_LITHOFACIES_LITHOLOGY",
+        "IN_ZONE",
+        "FORMATION_TOP",
     }
     return [c for c in df.columns if c not in exclude]
 

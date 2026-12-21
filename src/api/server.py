@@ -1,4 +1,5 @@
 """FastAPI server for real-time geosteering inference."""
+
 from __future__ import annotations
 
 import logging
@@ -90,9 +91,7 @@ async def predict(request: PredictRequest) -> PredictResponse:
 
     depths = [sample.depth for sample in request.samples]
     if any(later <= earlier for earlier, later in pairwise(depths)):
-        raise HTTPException(
-            status_code=422, detail="Sample depths must be strictly increasing"
-        )
+        raise HTTPException(status_code=422, detail="Sample depths must be strictly increasing")
 
     import pandas as pd
 
@@ -134,14 +133,16 @@ async def predict(request: PredictRequest) -> PredictResponse:
     predictions = []
     for index, sample in enumerate(request.samples):
         row_proba = proba[index]
-        predictions.append({
-            "depth": sample.depth,
-            "predicted_label": classes[int(row_proba.argmax())],
-            "probabilities": [
-                {"label": class_name, "probability": float(probability)}
-                for class_name, probability in zip(classes, row_proba, strict=True)
-            ],
-        })
+        predictions.append(
+            {
+                "depth": sample.depth,
+                "predicted_label": classes[int(row_proba.argmax())],
+                "probabilities": [
+                    {"label": class_name, "probability": float(probability)}
+                    for class_name, probability in zip(classes, row_proba, strict=True)
+                ],
+            }
+        )
     return PredictResponse(well_id=request.well_id, predictions=predictions)
 
 

@@ -1,4 +1,5 @@
 """Tests for src/features."""
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,16 +11,18 @@ from src.features.window_stats import add_window_stats
 
 def _make_df(n=50):
     rng = np.random.default_rng(0)
-    return pd.DataFrame({
-        "WELL_ID": "A",
-        "DEPTH": np.linspace(1000, 1049, n),
-        "GR": rng.standard_normal(n) * 20 + 50,
-        "RHOB": rng.standard_normal(n) * 0.1 + 2.3,
-        "NPHI": rng.random(n) * 0.3,
-        "DT": rng.standard_normal(n) * 5 + 80,
-        "RDEP": rng.random(n) * 20 + 5,
-        "RSHA": rng.random(n) * 10 + 3,
-    })
+    return pd.DataFrame(
+        {
+            "WELL_ID": "A",
+            "DEPTH": np.linspace(1000, 1049, n),
+            "GR": rng.standard_normal(n) * 20 + 50,
+            "RHOB": rng.standard_normal(n) * 0.1 + 2.3,
+            "NPHI": rng.random(n) * 0.3,
+            "DT": rng.standard_normal(n) * 5 + 80,
+            "RDEP": rng.random(n) * 20 + 5,
+            "RSHA": rng.random(n) * 10 + 3,
+        }
+    )
 
 
 def test_window_stats_causal():

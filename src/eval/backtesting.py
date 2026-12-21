@@ -3,6 +3,7 @@
 This simulates depth-by-depth inference only. It does not claim that GroupKFold
 training folds are temporal predecessors of a test well.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -53,9 +54,7 @@ def rolling_predict(
             result_row: dict = {
                 "DEPTH": row["DEPTH"],
                 "y_true": row[label_col],
-                "y_pred": model.label_encoder.inverse_transform(
-                    [proba[row_index].argmax()]
-                )[0],
+                "y_pred": model.label_encoder.inverse_transform([proba[row_index].argmax()])[0],
             }
             for class_index, class_name in enumerate(classes):
                 result_row[f"proba_{class_name}"] = proba[row_index, class_index]
@@ -100,10 +99,12 @@ def run_backtest(
 
             well_metrics = aggregate_well_metrics(y_true, y_pred, groups)
             safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", well_id)
-            mlflow.log_metrics({
-                f"well_{safe_id}_f1": well_metrics["lag_adjusted_f1"],
-                f"well_{safe_id}_inzone": well_metrics["in_zone_percentage"],
-            })
+            mlflow.log_metrics(
+                {
+                    f"well_{safe_id}_f1": well_metrics["lag_adjusted_f1"],
+                    f"well_{safe_id}_inzone": well_metrics["in_zone_percentage"],
+                }
+            )
 
         if not all_true:
             logger.error("No valid test wells for backtesting")

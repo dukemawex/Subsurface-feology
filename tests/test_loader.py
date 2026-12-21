@@ -1,4 +1,5 @@
 """Tests for src/data/loader.py."""
+
 import pandas as pd
 import pytest
 
@@ -7,15 +8,17 @@ from src.data.loader import REQUIRED_CURVES, _standardize_columns
 
 
 def test_standardize_columns_exact_names():
-    df = pd.DataFrame({
-        "GR": [50.0, 60.0],
-        "RHOB": [2.3, 2.4],
-        "NPHI": [0.2, 0.3],
-        "DT": [80.0, 85.0],
-        "RDEP": [10.0, 12.0],
-        "RSHA": [5.0, 6.0],
-        "DEPTH": [1000.0, 1001.0],
-    })
+    df = pd.DataFrame(
+        {
+            "GR": [50.0, 60.0],
+            "RHOB": [2.3, 2.4],
+            "NPHI": [0.2, 0.3],
+            "DT": [80.0, 85.0],
+            "RDEP": [10.0, 12.0],
+            "RSHA": [5.0, 6.0],
+            "DEPTH": [1000.0, 1001.0],
+        }
+    )
     result = _standardize_columns(df)
     for curve in REQUIRED_CURVES:
         assert curve in result.columns, f"Missing curve {curve}"
@@ -23,15 +26,17 @@ def test_standardize_columns_exact_names():
 
 def test_standardize_columns_aliases():
     """Aliases should be resolved to canonical names."""
-    df = pd.DataFrame({
-        "CGR": [50.0],       # alias for GR
-        "RHOZ": [2.3],       # alias for RHOB
-        "CNCF": [0.2],       # alias for NPHI
-        "DTCO": [80.0],      # alias for DT
-        "ILD": [10.0],       # alias for RDEP
-        "ILS": [5.0],        # alias for RSHA
-        "DEPTH": [1000.0],
-    })
+    df = pd.DataFrame(
+        {
+            "CGR": [50.0],  # alias for GR
+            "RHOZ": [2.3],  # alias for RHOB
+            "CNCF": [0.2],  # alias for NPHI
+            "DTCO": [80.0],  # alias for DT
+            "ILD": [10.0],  # alias for RDEP
+            "ILS": [5.0],  # alias for RSHA
+            "DEPTH": [1000.0],
+        }
+    )
     result = _standardize_columns(df)
     assert result["GR"].iloc[0] == pytest.approx(50.0)
     assert result["RHOB"].iloc[0] == pytest.approx(2.3)
@@ -69,8 +74,7 @@ def test_load_force2020_groupby(tmp_path):
 def test_load_force2020_duplicate_aliases_do_not_create_duplicate_columns(tmp_path):
     csv_file = tmp_path / "train.csv"
     csv_file.write_text(
-        "WELL;DEPTH;GR;CGR;RHOB;NPHI;DT;RDEP;RSHA\n"
-        "WELL_A;1000;50;999;2.3;0.2;80;10;5\n"
+        "WELL;DEPTH;GR;CGR;RHOB;NPHI;DT;RDEP;RSHA\n" "WELL_A;1000;50;999;2.3;0.2;80;10;5\n"
     )
     from src.data.loader import load_force2020
 
