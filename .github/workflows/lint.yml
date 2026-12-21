@@ -6,7 +6,7 @@ on:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   lint-test:
@@ -26,19 +26,6 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run Ruff
         run: ruff check --output-format=github src tests
-      - name: Create temporary formatting branch
-        if: github.ref == 'refs/heads/main'
-        run: |
-          black src tests
-          if ! git diff --quiet; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git checkout -b audit/black-formatting
-            git add src tests
-            git commit -m 'Apply Black formatting'
-            git push --force origin audit/black-formatting
-            exit 1
-          fi
       - name: Run Black
         run: black --check src tests
       - name: Run offline tests
