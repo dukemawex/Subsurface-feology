@@ -1,4 +1,5 @@
 """Depth alignment, normalization, and causal lag feature engineering."""
+
 from __future__ import annotations
 
 import numpy as np

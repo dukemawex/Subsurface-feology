@@ -1,4 +1,5 @@
 """Tests for rolling inference with a deterministic fake classifier."""
+
 from contextlib import nullcontext
 
 import numpy as np
@@ -19,18 +20,18 @@ class FakeClassifier:
 
 
 def well(well_id, label="A"):
-    return pd.DataFrame({
-        "WELL_ID": [well_id] * 4,
-        "DEPTH": [1000.0, 1001.0, 1002.0, 1003.0],
-        "GR": [1.0, 2.0, 3.0, 4.0],
-        "LABEL": [label] * 4,
-    })
+    return pd.DataFrame(
+        {
+            "WELL_ID": [well_id] * 4,
+            "DEPTH": [1000.0, 1001.0, 1002.0, 1003.0],
+            "GR": [1.0, 2.0, 3.0, 4.0],
+            "LABEL": [label] * 4,
+        }
+    )
 
 
 def test_rolling_predict_validates_and_preserves_rows():
-    result = backtesting.rolling_predict(
-        FakeClassifier(), well("a"), ["GR"], "LABEL", chunk_size=2
-    )
+    result = backtesting.rolling_predict(FakeClassifier(), well("a"), ["GR"], "LABEL", chunk_size=2)
     assert len(result) == 4
     assert result["y_pred"].tolist() == ["A"] * 4
     assert result["proba_A"].tolist() == pytest.approx([0.8] * 4)

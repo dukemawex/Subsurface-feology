@@ -1,4 +1,5 @@
 """Fold-local preprocessing tests using a fake LightGBM estimator."""
+
 from contextlib import nullcontext
 from types import SimpleNamespace
 
