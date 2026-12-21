@@ -27,6 +27,20 @@ jobs:
       - name: Run Ruff
         run: ruff check --output-format=github src tests
       - name: Run Black
-        run: black --check --diff src tests
+        shell: bash
+        run: |
+          set +e
+          black --check --diff src tests > /tmp/black.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/black.log
+          python - <<'PY'
+          from pathlib import Path
+          for line in Path('/tmp/black.log').read_text().splitlines():
+              if line.startswith('would reformat '):
+                  path = line.removeprefix('would reformat ').strip()
+                  print(f'::error file={path}::Black would reformat this file')
+          PY
+          exit "$status"
       - name: Run offline tests
         run: pytest -q
