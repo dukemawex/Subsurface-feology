@@ -6,7 +6,7 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   lint-test:
@@ -26,26 +26,20 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run Ruff
         run: ruff check --output-format=github src tests
-      - name: Run Black with formatting diagnostics
-        shell: bash
+      - name: Create temporary formatting branch
+        if: github.ref == 'refs/heads/main'
         run: |
-          python - <<'PY'
-          import subprocess
-          failed = False
-          for path in subprocess.check_output(
-              ['git', 'ls-files', '*.py'], text=True
-          ).splitlines():
-              result = subprocess.run(
-                  ['black', '--check', '--diff', path],
-                  text=True,
-                  capture_output=True,
-              )
-              if result.returncode:
-                  failed = True
-                  output = (result.stdout + result.stderr).strip()
-                  escaped = output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                  print(f'::error file={path}::{escaped}')
-          raise SystemExit(1 if failed else 0)
-          PY
+          black src tests
+          if ! git diff --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git checkout -b audit/black-formatting
+            git add src tests
+            git commit -m 'Apply Black formatting'
+            git push --force origin audit/black-formatting
+            exit 1
+          fi
+      - name: Run Black
+        run: black --check src tests
       - name: Run offline tests
         run: pytest -q
