@@ -1,4 +1,5 @@
 """Depth-based spatial features."""
+
 from __future__ import annotations
 
 import pandas as pd

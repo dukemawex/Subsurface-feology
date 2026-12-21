@@ -1,4 +1,5 @@
 """Tests for src/data/preprocessor.py."""
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -14,16 +15,18 @@ from src.data.preprocessor import (
 def _make_well(n=50, well_id="WELL_A"):
     depths = np.linspace(1000, 1049, n)
     rng = np.random.default_rng(42)
-    return pd.DataFrame({
-        "WELL_ID": well_id,
-        "DEPTH": depths,
-        "GR": rng.standard_normal(n) * 20 + 50,
-        "RHOB": rng.standard_normal(n) * 0.1 + 2.3,
-        "NPHI": rng.random(n) * 0.3,
-        "DT": rng.standard_normal(n) * 5 + 80,
-        "RDEP": rng.random(n) * 20 + 5,
-        "RSHA": rng.random(n) * 10 + 3,
-    })
+    return pd.DataFrame(
+        {
+            "WELL_ID": well_id,
+            "DEPTH": depths,
+            "GR": rng.standard_normal(n) * 20 + 50,
+            "RHOB": rng.standard_normal(n) * 0.1 + 2.3,
+            "NPHI": rng.random(n) * 0.3,
+            "DT": rng.standard_normal(n) * 5 + 80,
+            "RDEP": rng.random(n) * 20 + 5,
+            "RSHA": rng.random(n) * 10 + 3,
+        }
+    )
 
 
 def test_add_lag_features_causal():
@@ -56,16 +59,18 @@ def test_fit_scaler_standardizes():
 
 
 def test_align_depth_regular_grid():
-    df = pd.DataFrame({
-        "WELL_ID": "A",
-        "DEPTH": [1000.0, 1000.5, 1001.5, 1002.0],
-        "GR": [50.0, 55.0, 60.0, 65.0],
-        "RHOB": [2.3, 2.3, 2.4, 2.4],
-        "NPHI": [0.2, 0.2, 0.3, 0.3],
-        "DT": [80.0, 80.0, 85.0, 85.0],
-        "RDEP": [10.0, 10.0, 12.0, 12.0],
-        "RSHA": [5.0, 5.0, 6.0, 6.0],
-    })
+    df = pd.DataFrame(
+        {
+            "WELL_ID": "A",
+            "DEPTH": [1000.0, 1000.5, 1001.5, 1002.0],
+            "GR": [50.0, 55.0, 60.0, 65.0],
+            "RHOB": [2.3, 2.3, 2.4, 2.4],
+            "NPHI": [0.2, 0.2, 0.3, 0.3],
+            "DT": [80.0, 80.0, 85.0, 85.0],
+            "RDEP": [10.0, 10.0, 12.0, 12.0],
+            "RSHA": [5.0, 5.0, 6.0, 6.0],
+        }
+    )
     aligned = align_depth(df, step=0.5)
     # Check monotonically increasing depth
     depths = aligned["DEPTH"].values
@@ -73,11 +78,13 @@ def test_align_depth_regular_grid():
 
 
 def test_align_depth_never_interpolates_from_future():
-    df = pd.DataFrame({
-        "WELL_ID": ["A"] * 3,
-        "DEPTH": [1000.0, 1001.0, 1002.0],
-        "GR": [50.0, np.nan, 5000.0],
-    })
+    df = pd.DataFrame(
+        {
+            "WELL_ID": ["A"] * 3,
+            "DEPTH": [1000.0, 1001.0, 1002.0],
+            "GR": [50.0, np.nan, 5000.0],
+        }
+    )
     aligned = align_depth(df, step=1.0)
     assert aligned["GR"].tolist() == [50.0, 50.0, 5000.0]
 
@@ -88,11 +95,13 @@ def test_align_depth_never_interpolates_from_future():
 
 
 def test_align_depth_retains_off_grid_past_measurements():
-    df = pd.DataFrame({
-        "WELL_ID": ["A"] * 3,
-        "DEPTH": [0.0, 0.25, 1.0],
-        "GR": [10.0, 20.0, 30.0],
-    })
+    df = pd.DataFrame(
+        {
+            "WELL_ID": ["A"] * 3,
+            "DEPTH": [0.0, 0.25, 1.0],
+            "GR": [10.0, 20.0, 30.0],
+        }
+    )
     aligned = align_depth(df, step=0.5)
     assert aligned["DEPTH"].tolist() == [0.0, 0.5, 1.0]
     assert aligned["GR"].tolist() == [10.0, 20.0, 30.0]

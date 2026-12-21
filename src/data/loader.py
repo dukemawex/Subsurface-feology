@@ -1,4 +1,5 @@
 """LAS and CSV data loading utilities."""
+
 from __future__ import annotations
 
 import logging
@@ -107,9 +108,7 @@ def load_force2020(csv_path: str | Path) -> list[pd.DataFrame]:
     # Ensure WELL_ID column before selecting one canonical column per curve.
     if "WELL" in df.columns and "WELL_ID" not in df.columns:
         df = df.rename(columns={"WELL": "WELL_ID"})
-    alias_columns = {
-        alias for aliases in CURVE_ALIASES.values() for alias in aliases
-    }
+    alias_columns = {alias for aliases in CURVE_ALIASES.values() for alias in aliases}
     metadata_columns = [column for column in df.columns if column not in alias_columns]
     df = pd.concat(
         [df[metadata_columns], _standardize_columns(df)],
@@ -144,7 +143,5 @@ def load_all_wells(cfg) -> list[pd.DataFrame]:
         wells.extend(load_volve(raw_dir))
 
     if not wells:
-        raise FileNotFoundError(
-            f"No well data found. Run `dvc pull` to fetch data to {raw_dir}"
-        )
+        raise FileNotFoundError(f"No well data found. Run `dvc pull` to fetch data to {raw_dir}")
     return wells

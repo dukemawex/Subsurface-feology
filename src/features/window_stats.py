@@ -1,4 +1,5 @@
 """Causal rolling window statistics (no future leakage)."""
+
 from __future__ import annotations
 
 import pandas as pd
