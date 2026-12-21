@@ -26,21 +26,26 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run Ruff
         run: ruff check --output-format=github src tests
-      - name: Run Black
+      - name: Run Black with formatting diagnostics
         shell: bash
         run: |
-          set +e
-          black --check --diff src tests > /tmp/black.log 2>&1
-          status=$?
-          set -e
-          cat /tmp/black.log
           python - <<'PY'
-          from pathlib import Path
-          for line in Path('/tmp/black.log').read_text().splitlines():
-              if line.startswith('would reformat '):
-                  path = line.removeprefix('would reformat ').strip()
-                  print(f'::error file={path}::Black would reformat this file')
+          import subprocess
+          failed = False
+          for path in subprocess.check_output(
+              ['git', 'ls-files', '*.py'], text=True
+          ).splitlines():
+              result = subprocess.run(
+                  ['black', '--check', '--diff', path],
+                  text=True,
+                  capture_output=True,
+              )
+              if result.returncode:
+                  failed = True
+                  output = (result.stdout + result.stderr).strip()
+                  escaped = output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f'::error file={path}::{escaped}')
+          raise SystemExit(1 if failed else 0)
           PY
-          exit "$status"
       - name: Run offline tests
         run: pytest -q
