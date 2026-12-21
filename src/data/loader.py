@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 import lasio
 import numpy as np
@@ -42,7 +41,7 @@ def _standardize_columns(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(result)
 
 
-def load_las_file(path: str | Path, well_id: Optional[str] = None) -> pd.DataFrame:
+def load_las_file(path: str | Path, well_id: str | None = None) -> pd.DataFrame:
     """Load a single LAS file and return a cleaned DataFrame.
 
     Parameters
@@ -57,12 +56,7 @@ def load_las_file(path: str | Path, well_id: Optional[str] = None) -> pd.DataFra
     pd.DataFrame with columns: WELL_ID, DEPTH, GR, RHOB, NPHI, DT, RDEP, RSHA, ...
     """
     path = Path(path)
-    try:
-        las = lasio.read(str(path))
-    except Exception as exc:
-        logger.error("Failed to read LAS %s: %s", path, exc)
-        raise
-
+    las = lasio.read(str(path))
     df_raw = las.df().reset_index()
     # The index after reset is DEPTH or DEPT
     depth_col = df_raw.columns[0]
@@ -99,12 +93,7 @@ def load_volve(raw_dir: str | Path) -> list[pd.DataFrame]:
     if not las_files:
         logger.warning("No LAS files found in %s", volve_dir)
         return []
-    wells = []
-    for f in las_files:
-        try:
-            wells.append(load_las_file(f))
-        except Exception as exc:
-            logger.warning("Skipping %s: %s", f, exc)
+    wells = [load_las_file(file) for file in las_files]
     logger.info("Loaded %d Volve wells", len(wells))
     return wells
 
