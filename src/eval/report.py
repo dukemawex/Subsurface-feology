@@ -12,13 +12,13 @@ def generate_report(input_file: Path, output_file: Path) -> None:
     """Validate measured metrics and render them without inventing content."""
     metrics = json.loads(input_file.read_text(encoding="utf-8"))
     if not isinstance(metrics, dict):
-        raise ValueError("Metric input must be a JSON object")
+        raise TypeError("Metric input must be a JSON object")
     required = ("backtest_f1", "backtest_inzone")
     values: dict[str, float] = {}
     for name in required:
         value = metrics.get(name)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"{name} must be a numeric measured metric")
+            raise TypeError(f"{name} must be a numeric measured metric")
         if not 0 <= float(value) <= 1:
             raise ValueError(f"{name} must be between 0 and 1")
         values[name] = float(value)
