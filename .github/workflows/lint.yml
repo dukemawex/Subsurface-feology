@@ -25,8 +25,8 @@ jobs:
       - name: Compile all modules
         run: python -m compileall -q src tests
       - name: Run Ruff
-        run: ruff check src tests
+        run: ruff check --output-format=github src tests
       - name: Run Black
-        run: black --check src tests
+        run: black --check --diff src tests
       - name: Run offline tests
         run: pytest -q
